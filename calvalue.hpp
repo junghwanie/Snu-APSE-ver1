@@ -1,57 +1,31 @@
 #ifndef cvalue_hpp
 #define cvalue_hpp
 
-#include <iostream>
-#include <vector>
+#include <array>
+#include <cstddef>
 #include <string>
-#include <map>
-#include "console.hpp"
-#include "Spread.hpp"
+#include <vector>
 
-using namespace std;
+using Matrix = std::vector<std::vector<double>>;
+using BaseCounts = std::array<std::size_t, 5>;
 
-vector<vector<int>> CalNumberBase(vector<string> m_RefSeq, int m_RefSize, int m_OneSize);
-
+// One instance per immutable alignment, shared by the requested metrics.
 class Calvalue {
-
-    string e_file;
-    string u_skew;
-    string path;
-    string c_file;
-    string v_path;
-    
-    int a_len;
-    int a_sum = 0, g_sum = 0, c_sum = 0, t_sum = 0;
-    double r_sum, y_sum;
-    double a_avg = 0, g_avg = 0, c_avg = 0, t_avg = 0;
-    double r_avg, y_avg;
-    
-    vector<double> a_abs, g_abs, c_abs, t_abs;
-    vector<string> pre_cval;
-    vector<string> pre_skew;
-    
-    vector<string> pre_freq;
-    vector<string> m_CFreqDescription;
-    
-    vector<string> pre_rcfv;
-    vector<string> pre_mdata;
-    vector<double> AT_skew, GC_skew, AG_skew, CT_skew;
-    vector<double> r_skew;
-    vector<double> meanA, meanG, meanC, meanT;
-    
-    vector<double> dist;
-    vector<string> c_acc;
-   
-protected:
-    
 public:
-    vector<double> c_value(string c_path, vector<string> m_CvalChar);
-    vector<vector<double>> v_skew(string s_path, vector<string> m_SkewChar);
-    vector<vector<double>> nuc_freq(string f_path, vector<string> m_FracChar);
-    vector<double> rcfv_value(string r_path, vector<string> m_RcfvChar);
-    vector<vector<double>> shared_mdata(string m_path, vector<string> m_MissChar);
-    
-    void GapTrimFunc(vector<vector<double>> m_CFreqFile, vector<string> m_CFreqAcc, int m_CFracASize, int m_GapMaxVal);
+    explicit Calvalue(const std::vector<std::string>& sequences) : rows(sequences) {}
+    Calvalue(std::vector<std::string>&&) = delete;
+
+    const std::vector<BaseCounts>& baseCounts();
+    Matrix v_skew();
+    Matrix nuc_freq();
+    std::vector<double> rcfv_value();
+
+    // A null output skips that statistic. Missing values use the lower triangle.
+    void pairwise(std::vector<double>* factors, Matrix* missing) const;
+
+private:
+    const std::vector<std::string>& rows;
+    std::vector<BaseCounts> counts;
 };
 
-#endif /* cvalue_hpp */
+#endif

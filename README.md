@@ -11,6 +11,44 @@ This repository provides the C++ implementation of the Assessment Program for Sy
 + C++ STL
 + Clang 12 (optional for compile)
 
+### Build and test
+
+Use CMake 3.15 or newer and a C++11 compiler. The tests also use Python 3.8+
+with the standard library. Use `-DBUILD_TESTING=OFF` for a build without Python.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+(cd build && ctest --output-on-failure)
+```
+
+For an instrumented build with Clang or GCC, configure a separate directory
+with `-DAPSE_SANITIZERS=ON` and repeat the build and tests there.
+
+### Running APSE
+
+Run `./build/apse` without arguments for the interactive menu. For aligned
+DNA FASTA input, select `c`, `skew`, `freq`, `rcfv`, `missing` or `all` on the command line.
+
+```sh
+./build/apse all datasets/A2AB-verp.fas --output results.tsv
+./build/apse freq datasets/12s_16s_verp.fas --gap-cutoff 0.2
+```
+
+The CLI writes TSV to stdout unless an output path is supplied. Both modes
+require new output files. By default the CLI includes every taxon. An explicit
+cutoff excludes taxa with a non-ACGT fraction greater than or equal to the
+cutoff **before** computing the requested statistics. The interactive filter
+still previews the original frequencies and saves the retained FASTA.
+
+TSV records include the version, input path, cutoff, retained taxon count,
+alignment length, metric, taxon, partner, denominator and value. Empty taxon
+fields denote aggregate statistics. Text fields escape backslashes, tabs and
+line breaks. Undefined values appear as `NA`. The denominator is a count
+or a formula for C and total RCFV. The `C_factor` metric is distinct from
+cytosine frequency `C`. TSV uses 17 significant digits for computed values.
+The interactive menu keeps its original precision.
+
 ## Downloading datasets
 The datasets used in this study belong to Terebelliformia (Annelida), Daphniid (Arthoropoda) and Mammalia, and taxa with misplacement problem within each clade were included in the analysis.
 

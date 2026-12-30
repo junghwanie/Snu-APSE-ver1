@@ -1,371 +1,188 @@
 #include "calvalue.hpp"
-#include "console.hpp"
-#include "parse.hpp"
-#include "return.hpp"
-#include <iostream>
-#include <stdlib.h>
-#include <fstream>
-#include <string>
-#include <vector>
-#include <utility>
-#include <map>
+#include <algorithm>
 #include <cmath>
-
-#define NUC_TYPE 5
-#define FREQ_TYPE 9
-#define SKEW_TYPE 4
+#include <limits>
 
 using namespace std;
 
-vector<vector<int>> CalNumberBase(vector<string> m_RefSeq, int m_RefSize, int m_OneSize) {
-    string tmp_freq;
-    vector<vector<int>> m_RefBase(m_RefSize, vector<int>(NUC_TYPE, 0));
-    
-    for (int i = 0; i < m_RefSize; i++) {
-        tmp_freq = m_RefSeq[i];
-        for (int j = 0; j < m_OneSize; j++) {
-            if (tmp_freq[j] == 'A')
-                m_RefBase[i][0]++;
-            else if (tmp_freq[j] == 'G')
-                m_RefBase[i][1]++;
-            else if (tmp_freq[j] == 'C')
-                m_RefBase[i][2]++;
-            else if (tmp_freq[j] == 'T')
-                m_RefBase[i][3]++;
-            else
-                m_RefBase[i][4]++;
+namespace {
+const double unavailable = numeric_limits<double>::quiet_NaN();
+
+// Adjacent codes form the purine and pyrimidine groups. Only N/N and -/-
+const array<unsigned char, 256> code = [] {
+    array<unsigned char, 256> table;
+    table.fill(6);
+    table['A'] = 0;
+    table['G'] = 1;
+    table['C'] = 2;
+    table['T'] = 3;
+    table['N'] = 4;
+    table['-'] = 5;
+    return table;
+}();
+
+struct Pair {
+    double ratio, distance;
+};
+
+template<bool NeedC, bool NeedMissing>
+Pair compareRows(const string& a, const string& b, double* shared) {
+    size_t valid = 0, ti = 0, tv = 0, both = 0;
+    for (size_t k = 0; k < a.size(); ++k) {
+        const unsigned x = code[static_cast<unsigned char>(a[k])];
+        const unsigned y = code[static_cast<unsigned char>(b[k])];
+        if (NeedMissing) both += (x == y) & ((x == 4) | (x == 5));
+        if (NeedC) {
+            const bool usable = (x < 4) & (y < 4);
+            valid += usable;
+            ti += usable & ((x ^ y) == 1);
+            tv += usable & ((x ^ y) >= 2);
         }
     }
-    return m_RefBase;
+    if (NeedMissing) *shared = double(both) / a.size();
+    if (!NeedC || !tv) return {0, -1};
+    return {double(ti) / tv, double(ti + tv) / valid};
 }
 
-vector<double> Calvalue::c_value(string c_path, vector<string> m_CvalChar) {
-    
-    pre_cval = m_CvalChar;
-    
-    map<string, string> m_ti;
-    m_ti.insert(make_pair("A", "G"));
-    m_ti.insert(make_pair("G", "A"));
-    m_ti.insert(make_pair("C", "T"));
-    m_ti.insert(make_pair("T", "C"));
-    
-    map<string, string> m_tv1;
-    m_tv1.insert(make_pair("A", "C"));
-    m_tv1.insert(make_pair("C", "A"));
-    m_tv1.insert(make_pair("T", "A"));
-    m_tv1.insert(make_pair("G", "C"));
-    map<string, string> m_tv2;
-    m_tv2.insert(make_pair("A", "T"));
-    m_tv2.insert(make_pair("C", "G"));
-    m_tv2.insert(make_pair("T", "G"));
-    m_tv2.insert(make_pair("G", "T"));
-    
-    map<string, string> m_match;
-    m_match.insert(make_pair("A", "A"));
-    m_match.insert(make_pair("G", "G"));
-    m_match.insert(make_pair("C", "C"));
-    m_match.insert(make_pair("T", "T"));
-    
-    string ext_acc;
-    string ext_comp;
-    
-    int m = 0;
-    int n = 0;
-    int ti_cnt; // transition
-    int tv_cnt; // transversion
-    int mat_cnt; // match (p-distance)
-    
-    vector<double> tri_cnt;
-    vector<double> trv_cnt;
-    vector<double> vi_vt;
-    
-    string n_carr;
-    int c_cnt = 0;
-    n_carr = pre_cval[0];
-    
-    size_t c_size = pre_cval.size();
-    size_t ext_len = 0;
-    
-    size_t ext_acc_len = ext_acc.length(); // # of characeter 764
-    for (int i = 0; i < ext_acc_len; i++) {
-        if (n_carr[i] == '\r' || '\0')
-            c_cnt++;
-    }
-    vector<vector<int>> ti_nuc(c_size, vector<int>(c_size, 0));
-    vector<vector<int>> tv_nuc(c_size, vector<int>(c_size, 0));
-    vector<vector<double>> p_dist(c_size, vector<double>(c_size, 0));
-    vector<vector<double>> new_dist(c_size, vector<double>(c_size, 0));
-    vector<vector<double>> titv(c_size, vector<double>(c_size, 0));
-    
-    while (n < c_size) {
-        m = 0;
-        while (m < c_size) {
+struct Moments {
+    size_t count = 0;
+    double ratio = 0, distance = 0, minDistance = 1, maxDistance = 0;
+    double ratioSS = 0, distanceSS = 0;
 
-            ti_cnt = 0;
-            tv_cnt = 0;
-            mat_cnt = 0;
-            ext_len = pre_cval[n].length();
-       
-            for (int i = 0; i < ext_len; i++) {
-                if (m_ti[pre_cval[n].substr(i, 1)] == pre_cval[m].substr(i, 1)) {
-                    ti_cnt++;
-                }
-                if (m_tv1[pre_cval[n].substr(i, 1)] == pre_cval[m].substr(i, 1)) {
-                    tv_cnt++;
-                }
-                if (m_tv2[pre_cval[n].substr(i, 1)] == pre_cval[m].substr(i, 1)) {
-                    tv_cnt++;
-                }
-                if (m_match[pre_cval[n].substr(i, 1)] == pre_cval[m].substr(i, 1)) {
-                    mat_cnt++;
-                }
+    void add(Pair p) {
+        ++count;
+        ratio += p.ratio;
+        distance += p.distance;
+        minDistance = min(minDistance, p.distance);
+        maxDistance = max(maxDistance, p.distance);
+    }
+
+    void center(Pair p) {
+        const double dr = p.ratio - ratio, dp = p.distance - distance;
+        ratioSS += dr * dr;
+        distanceSS += dp * dp;
+    }
+};
+
+double skew(size_t x, size_t y) {
+    return x + y ? (double(x) - double(y)) / (x + y) : unavailable;
+}
+}
+
+void Calvalue::pairwise(vector<double>* factors, Matrix* missing) const {
+    const size_t n = rows.size();
+    if (!factors && !missing) return;
+    if (missing) {
+        missing->resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            (*missing)[i].resize(i + 1);
+            size_t diagonal = 0;
+            for (char b : rows[i]) diagonal += b == '-' || b == 'N';
+            (*missing)[i][i] = double(diagonal) / rows[i].size();
+        }
+    }
+
+    // Keep at most 64 KiB of pair values for the centered variance pass.
+    // Larger alignments recompute them to retain P1 rounding with O(n) C storage.
+    const size_t maxPairs = 65536 / sizeof(Pair);
+    const bool cache = factors && n > 1 && n <= (2 * maxPairs) / (n - 1);
+    vector<Pair> pairs;
+    if (cache) pairs.reserve(n * (n - 1) / 2);
+    vector<Moments> stats(factors ? n : 0);
+
+    // Updating both rows in this order visits each taxon's partners in ID order.
+    for (size_t i = 0; i < n; ++i) {
+        for (size_t j = i + 1; j < n; ++j) {
+            if (!factors) {
+                compareRows<false, true>(rows[i], rows[j], &(*missing)[j][i]);
+                continue;
             }
-            ti_nuc[n][m] = ti_cnt;
-            tv_nuc[n][m] = tv_cnt;
-            p_dist[n][m] = mat_cnt;
-            m++;
-        }
-        n++;
-    }
-    
-    for (int i = 0; i < c_size; i++) {
-        for (int j = 0; j < c_size; j++) {
-            if (i == j) {
-                titv[i][j] = 0;
-            }
-            else
-                titv[i][j] = static_cast<double>(ti_nuc[i][j])
-                / tv_nuc[i][j];
+            const Pair p = missing
+                ? compareRows<true, true>(rows[i], rows[j], &(*missing)[j][i])
+                : compareRows<true, false>(rows[i], rows[j], nullptr);
+            if (cache) pairs.push_back(p);
+            if (p.distance < 0) continue;
+            stats[i].add(p);
+            stats[j].add(p);
         }
     }
-    
-    // sum of ti_tv vector
-    double t_sum[c_size];
-    double v_sum[c_size];
-    double p_sum[c_size];
-    double pv_sum[c_size];
-    double t_avg[c_size];
-    double v_avg[c_size];
-    double p_avg[c_size];
-    double pv_avg[c_size];
-    
-    for (int k = 0; k < c_size; k++) {
-        for (int i = 0; i < c_size; i++) {
-            t_sum[k] += titv[k][i];
+    if (!factors) return;
+    for (auto& s : stats) {
+        if (!s.count) continue;
+        s.ratio /= s.count;
+        s.distance /= s.count;
+    }
+    size_t index = 0;
+    for (size_t i = 0; i < n; ++i) {
+        for (size_t j = i + 1; j < n; ++j) {
+            const Pair p = cache ? pairs[index++] :
+                compareRows<true, false>(rows[i], rows[j], nullptr);
+            if (p.distance < 0) continue;
+            stats[i].center(p);
+            stats[j].center(p);
         }
     }
-    for (int i = 0; i < c_size; i++) {
-        t_avg[i] = t_sum[i] / c_size;
+    factors->assign(n, unavailable);
+    for (size_t i = 0; i < n; ++i) {
+        const auto& s = stats[i];
+        if (s.count >= 2 && s.minDistance != s.maxDistance)
+            (*factors)[i] = sqrt(s.ratioSS / s.distanceSS);
     }
-    for (int i = 0; i < c_size; i++) {
-        for (int j = 0; j < c_size; j++) {
-            titv[i][j] = pow(titv[i][j] - t_avg[i], 2);
-        }
-    }
-    for (int i = 0; i < c_size; i++) {
-        for (int j = 0; j < c_size; j++) {
-            v_sum[i] += titv[i][j];
-        }
-    }
-    for (int i = 0; i < c_size; i++) {
-        v_avg[i] = sqrt(v_sum[i] / c_size);
-    }
-    
-    size_t w_cnt = pre_cval[0].length();
-    for (int i = 0; i < c_size; i++) {
-        for (int j = 0; j < c_size; j++) {
-            p_dist[i][j] = static_cast<double>(abs(p_dist[i][j] - w_cnt)) / w_cnt;
-        }
-    }
-    for (int k = 0; k < c_size; k++) {
-        for (int i = 0; i < c_size; i++) {
-            p_sum[k] += p_dist[k][i];
-        }
-    }
-    for (int i = 0; i < c_size; i++) {
-        p_avg[i] = p_sum[i] / c_size;
-    }
-    
-    for (int i = 0; i < c_size; i++) {
-        for (int j = 0; j < c_size; j++) {
-            p_dist[i][j] = pow(p_dist[i][j] - p_avg[i], 2);
-        }
-    }
-    for (int i = 0; i < c_size; i++) {
-        for (int j = 0; j < c_size; j++) {
-            pv_sum[i] += p_dist[i][j];
-        }
-    }
-    for (int i = 0; i < c_size; i++) {
-        pv_avg[i] = sqrt(pv_sum[i] / c_size);
-    }
-    
-    for (int i = 0; i < c_size; i++)
-        dist.push_back(static_cast<double>(v_avg[i]) / pv_avg[i]);
-    
-    return dist;
 }
 
-vector<vector<double>> Calvalue::v_skew(string s_path, vector<string> m_SkewChar) {
-    
-    pre_skew = m_SkewChar;
-   
-    string tmp_cnt;
-    size_t s_size = pre_skew.size();
-    size_t s_len = pre_skew[0].length();
-    
-    vector<vector<int>> s_nuc(s_size, vector<int>(NUC_TYPE, 0));
-    s_nuc = CalNumberBase(pre_skew, (int)s_size, (int)s_len);
-    
-    vector<vector<double>> skew_nuc(s_size, vector<double>(SKEW_TYPE, 0));
-    for (int i = 0; i < s_size; i++) {
-        skew_nuc[i][0] = static_cast<double>(s_nuc[i][0] - s_nuc[i][3])
-        / (s_nuc[i][0] + s_nuc[i][3]);
-        skew_nuc[i][1] = static_cast<double>(s_nuc[i][1] - s_nuc[i][2])
-        / (s_nuc[i][1] + s_nuc[i][2]);
-        skew_nuc[i][2] = static_cast<double>(s_nuc[i][0] - s_nuc[i][1])
-        / (s_nuc[i][0] + s_nuc[i][1]);
-        skew_nuc[i][3] = static_cast<double>(s_nuc[i][2] - s_nuc[i][3])
-        / (s_nuc[i][2] + s_nuc[i][3]);
+const vector<BaseCounts>& Calvalue::baseCounts() {
+    if (counts.empty()) {
+        counts.resize(rows.size(), BaseCounts{});
+        for (size_t i = 0; i < rows.size(); ++i)
+            for (unsigned char b : rows[i])
+                ++counts[i][min<unsigned>(code[b], 4)];
     }
-    
-    return skew_nuc;
-    
+    return counts;
 }
 
-vector<vector<double>> Calvalue::nuc_freq(string f_path, vector<string> m_FracChar) {
-
-    pre_freq = m_FracChar;
-    
-    size_t f_size = pre_freq.size();
-    size_t f_len = pre_freq[0].length();
-
-    vector<vector<int>> f_nuc(f_size, vector<int>(NUC_TYPE, 0));
-    f_nuc = CalNumberBase(pre_freq, (int)f_size, (int)f_len);
-
-    vector<int> m_nuc;
-    vector<int> m_aNuc; // all
-    for (int i = 0; i < f_size; i++) {
-        m_nuc.push_back(f_nuc[i][0] + f_nuc[i][1] + f_nuc[i][2] + f_nuc[i][3]);
-        m_aNuc.push_back(f_nuc[i][0] + f_nuc[i][1] + f_nuc[i][2] + f_nuc[i][3] + f_nuc[i][4]);
+Matrix Calvalue::v_skew() {
+    Matrix result;
+    result.reserve(rows.size());
+    for (const auto& row : baseCounts()) {
+        const size_t a = row[0], g = row[1], c = row[2], t = row[3];
+        result.push_back({skew(a,t), skew(g,c), skew(a,g), skew(c,t)});
     }
-    
-    vector<vector<double>> freq_nuc(f_size, vector<double>(FREQ_TYPE, 0));
-    for (int i = 0; i < f_size; i++) {
-        freq_nuc[i][0] = fabs(static_cast<double>(f_nuc[i][0]) / m_nuc[i]);
-        freq_nuc[i][1] = fabs(static_cast<double>(f_nuc[i][1]) / m_nuc[i]);
-        freq_nuc[i][2] = fabs(static_cast<double>(f_nuc[i][2]) / m_nuc[i]);
-        freq_nuc[i][3] = fabs(static_cast<double>(f_nuc[i][3]) / m_nuc[i]);
-        
-        freq_nuc[i][4] = static_cast<double>(f_nuc[i][1] + f_nuc[i][2]) /
-        (f_nuc[i][0] + f_nuc[i][1] + f_nuc[i][2] + f_nuc[i][3]);
-        
-        freq_nuc[i][5] = static_cast<double>(f_nuc[i][0] + f_nuc[i][3]) /
-        (f_nuc[i][0] + f_nuc[i][1] + f_nuc[i][2] + f_nuc[i][3]);
-        
-        freq_nuc[i][6] = static_cast<double>(f_nuc[i][0] + f_nuc[i][1]) /
-        (f_nuc[i][0] + f_nuc[i][1] + f_nuc[i][2] + f_nuc[i][3]);
-        
-        freq_nuc[i][7] = static_cast<double>(f_nuc[i][3] + f_nuc[i][2]) /
-        (f_nuc[i][0] + f_nuc[i][1] + f_nuc[i][2] + f_nuc[i][3]);
-        
-        freq_nuc[i][8] = static_cast<double>(1 - ((double)m_nuc[i] / m_aNuc[i]));
-    }
-    
-    return freq_nuc;
+    return result;
 }
 
-void Calvalue::GapTrimFunc(vector<vector<double>> m_CFreqFile, vector<string> m_CFreqAcc, int m_CFracASize, int m_GapMaxVal) {
-    vector<vector<double>> m_CFreqElement(m_CFracASize, vector<double>(FREQ_TYPE, 0));
-    m_CFreqElement = m_CFreqFile;
-    
-    unsigned int m_RowDelete = m_GapMaxVal;
-    m_CFreqElement.erase(m_CFreqElement.begin() + m_RowDelete);
-}
-
-vector<double> Calvalue::rcfv_value(string r_path, vector<string> m_RcfvChar) {
-    
-    pre_rcfv = m_RcfvChar;
-    string tmp_rcfv;
-    size_t r_size = pre_rcfv.size();
-    size_t r_len = pre_rcfv[0].length();
-    
-    vector<vector<int>> r_nuc(r_size, vector<int>(NUC_TYPE, 0));
-    vector<vector<double>> m_Rnuc(r_size, vector<double>(NUC_TYPE, 0));
-    r_nuc = CalNumberBase(pre_rcfv, (int)r_size, (int)r_len);
-
-    for (int i = 0; i < r_size; i++) {
-        for (int j = 0; j < NUC_TYPE; j++) {
-            m_Rnuc[i][j] =  r_nuc[i][j] / (double)r_len;
+Matrix Calvalue::nuc_freq() {
+    Matrix result;
+    result.reserve(rows.size());
+    for (const auto& row : baseCounts()) {
+        const double a = row[0], g = row[1], c = row[2], t = row[3];
+        const double valid = a + g + c + t;
+        if (valid > 0)
+            result.push_back({a/valid, g/valid, c/valid, t/valid, (g+c)/valid,
+                              (a+t)/valid, (a+g)/valid, (c+t)/valid, row[4]/(valid+row[4])});
+        else {
+            result.emplace_back(9, unavailable);
+            result.back()[8] = 1;
         }
     }
-    
-    for (int i = 0; i < r_size; i++) {
-        a_sum += m_Rnuc[i][0];
-        g_sum += m_Rnuc[i][1];
-        c_sum += m_Rnuc[i][2];
-        t_sum += m_Rnuc[i][3];
-    }
-    
-    a_avg = (double)a_sum / r_size;
-    g_avg = (double)g_sum / r_size;
-    c_avg = (double)c_sum / r_size;
-    t_avg = (double)t_sum / r_size;
-  
-    for (int i = 0; i < r_size; i++) {
-        a_abs.push_back(fabs(m_Rnuc[i][0] - (double)a_avg));
-        g_abs.push_back(fabs(m_Rnuc[i][1] - (double)g_avg));
-        c_abs.push_back(fabs(m_Rnuc[i][2] - (double)c_avg));
-        t_abs.push_back(fabs(m_Rnuc[i][2] - (double)t_avg));
-    }
-    
-    vector<double> r_standard;
-    vector<double> m_RCFV;
-    for (int i = 0; i < r_size; i++) {
-        r_standard.push_back((double)(a_abs[i] + g_abs[i] + c_abs[i]
-                                      + t_abs[i]) / (double)r_size);
-        
-    }
-
-    return r_standard;
+    return result;
 }
 
-vector<vector<double>> Calvalue::shared_mdata(string m_path, vector<string> m_MissChar) {
-    
-    pre_mdata = m_MissChar;
-    
-    map<string, string> m_amb;
-    m_amb.insert(make_pair("N", "N"));
-    m_amb.insert(make_pair("-", "-"));
-    
-    int m = 0, n = 0;
-    int m_cnt;
-    string m_data;
-    m_data = pre_mdata[0];
-    
-    size_t m_size = pre_mdata.size();
-   
-    vector<vector<double>> shared_mdata(m_size, vector<double>(m_size, 0));
-    size_t amb_len;
-    while (n < m_size) {
-        m = 0;
-        while (m < m_size) {
-            m_cnt = 0;
-            amb_len = pre_mdata[n].length();
-            for (int i = 0; i < amb_len; i++) {
-                if (m_amb[pre_mdata[n].substr(i, 1)] == pre_mdata[m].substr(i, 1)) {
-                    m_cnt++;
-                }
-            }
-            shared_mdata[n][m] = static_cast<double>(m_cnt) / amb_len;
-            m++;
-        }
-        n++;
+vector<double> Calvalue::rcfv_value() {
+    const auto& bases = baseCounts();
+    const size_t n = bases.size();
+    array<double, 4> means{};
+    for (const auto& row : bases) {
+        const double valid = rows.front().size() - row[4];
+        if (!valid) return vector<double>(n, unavailable);
+        for (size_t b = 0; b < 4; ++b) means[b] += row[b] / valid;
     }
-
-    return shared_mdata;
+    for (double& mean : means) mean /= n;
+    vector<double> contributions(n, 0.0);
+    for (size_t i = 0; i < n; ++i) {
+        const double valid = rows.front().size() - bases[i][4];
+        for (size_t b = 0; b < 4; ++b)
+            contributions[i] += fabs(bases[i][b] / valid - means[b]);
+        contributions[i] /= n;
+    }
+    return contributions;
 }
-
-
-
-

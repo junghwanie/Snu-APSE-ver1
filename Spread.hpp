@@ -1,27 +1,30 @@
 #ifndef Spread_hpp
 #define Spread_hpp
 
-#include <stdio.h>
-#include <fstream>
-#include <string>
 #include "parse.hpp"
 #include "calvalue.hpp"
-#include "return.hpp"
+#include <iosfwd>
+#include <string>
+#include <vector>
 
-class Spread {
-    double m_Asum = 0, m_Gsum = 0, m_Csum = 0, m_Tsum = 0,
-    m_GCsum = 0, m_ATsum = 0, m_Rsum = 0, m_Ysum = 0,
-    m_GAPsum = 0;
-    
-    string m_OSpath;
-    
-public:
-    void OSpreadDestroy();
-    void OSpreadFreq();
-    void OSpreadRcfv();
-    void OSpreadMiss();
-    void OSpreadCval();
-    void OSpreadSkew();
+enum class Metric { C = 1, Skew, Frequencies, Rcfv, Missing };
+
+struct Report {
+    Metric metric;
+    Matrix rows;
+    std::vector<double> summary;
+
+    double shared(std::size_t i, std::size_t j) const {
+        return i >= j ? rows[i][j] : rows[j][i];
+    }
 };
 
-#endif /* Spread_hpp */
+Report calculate(Metric metric, Calvalue& cal, Matrix* shared = nullptr);
+std::vector<int> excludedTaxa(const Report& frequencies, double cutoff);
+void display(const Report& report, const Parse& data, const std::string& input);
+void saveText(const Report& report, const Parse& data, const std::string& directory);
+void saveNew(const std::string& path, const std::string& contents);
+void writeTsv(std::ostream& out, const Report& report, const Parse& data,
+              const std::string& input, double cutoff, Calvalue& cal);
+
+#endif
